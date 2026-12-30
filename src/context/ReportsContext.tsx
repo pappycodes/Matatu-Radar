@@ -1,85 +1,149 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { db } from '@/lib/firebase'; 
+import { 
+  collection, 
+  addDoc, 
+  onSnapshot, 
+  query, 
+  orderBy, 
+  serverTimestamp 
+} from 'firebase/firestore';
 
-// 1. Updated Report Definition
 export type Report = {
-    id: number;
-    route: string;
-    fare: number;
-    safety: 'SAFE' | 'DANGER';
-    // New Fields
-    incident: 'NONE' | 'ACCIDENT' | 'JAM' | 'MAINTENANCE' | 'POLICE';
-    sacco: string;
-    plate: string;
-    dangerDetails: string; // e.g., "Overloading", "Speeding"
-    time: string;
+  id: string; 
+  route: string;
+  fare: number;
+  safety: 'SAFE' | 'DANGER'; 
+  incident: 'NONE' | 'ACCIDENT' | 'JAM' | 'MAINTENANCE' | 'POLICE';
+  sacco: string;
+  plate: string;
+  dangerDetails: string;
+  time: string;
+  timestamp?: any;
 };
 
 type ReportsContextType = {
-    reports: Report[];
-    addReport: (data: Omit<Report, 'id' | 'time'>) => void;
-    hasSeenWelcome: boolean;
-    markWelcomeAsSeen: () => void;
+  reports: Report[];
+  addReport: (data: Omit<Report, 'id' | 'time' | 'timestamp'>) => void;
+  hasSeenWelcome: boolean;
+  markWelcomeAsSeen: () => void;
+  userXP: number;
+  userRank: string;
+  isDarkMode: boolean;
+  toggleTheme: () => void;
 };
 
 const ReportsContext = createContext<ReportsContextType | undefined>(undefined);
 
 export function ReportsProvider({ children }: { children: ReactNode }) {
-    // Initial Mock Data
-    const initialData: Report[] = [
-        {
-            id: 1, route: 'Waiyaki Way', fare: 80, safety: 'SAFE',
-            incident: 'NONE', sacco: 'Super Metro', plate: 'KDC 123A', dangerDetails: '', time: '5 mins ago'
-        },
-        {
-            id: 2, route: 'Thika Road', fare: 100, safety: 'DANGER',
-            incident: 'POLICE', sacco: '', plate: '', dangerDetails: 'Overloading', time: '10 mins ago'
-        },
-    ];
+  const [reports, setReports] = useState<Report[]>([]);
+  
+  // Initialize states with defaults
+  const [hasSeenWelcome, setHasSeenWelcome] = useState(false);
+  const [userXP, setUserXP] = useState(0);
+  const [isDarkMode, setIsDarkMode] = useState(false);
 
-    const [reports, setReports] = useState<Report[]>(initialData);
-    const [hasSeenWelcome, setHasSeenWelcome] = useState(false);
+  // EFFECT 1: Firebase Listener (Cloud Data)
+  useEffect(() => {
+    const q = query(collection(db, "reports"), orderBy("timestamp", "desc"));
 
-    // OPTION 1: Load from Local Storage on startup
-    useEffect(() => {
-        const savedReports = localStorage.getItem('matatuReports');
-        const savedWelcome = localStorage.getItem('hasSeenWelcome');
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const liveReports = snapshot.docs.map(doc => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          ...data,
+          time: data.timestamp ? getTimeDifference(data.timestamp.toDate()) : 'Just now'
+        } as Report;
+      });
+      setReports(liveReports);
+    });
 
-        if (savedReports) setReports(JSON.parse(savedReports));
-        if (savedWelcome) setHasSeenWelcome(JSON.parse(savedWelcome));
-    }, []);
+    return () => unsubscribe();
+  }, []);
 
-    // OPTION 1: Save to Local Storage whenever data changes
-    useEffect(() => {
-        localStorage.setItem('matatuReports', JSON.stringify(reports));
-    }, [reports]);
+  // EFFECT 2: Local Storage (Phone Data)
+  // We put this in its own effect to fix the "Cascading Render" error
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const savedWelcome = localStorage.getItem('hasSeenWelcome');
+      const savedXP = localStorage.getItem('userXP');
+      const savedTheme = localStorage.getItem('isDarkMode');
+      
+      if (savedWelcome) setHasSeenWelcome(JSON.parse(savedWelcome));
+      if (savedXP) setUserXP(JSON.parse(savedXP));
+      if (savedTheme) setIsDarkMode(JSON.parse(savedTheme));
+    }
+  }, []);
 
-    useEffect(() => {
-        localStorage.setItem('hasSeenWelcome', JSON.stringify(hasSeenWelcome));
-    }, [hasSeenWelcome]);
+  // EFFECT 3: Sync Changes BACK to Local Storage
+  useEffect(() => { 
+    if (typeof window !== 'undefined') localStorage.setItem('hasSeenWelcome', JSON.stringify(hasSeenWelcome)); 
+  }, [hasSeenWelcome]);
+  
+  useEffect(() => { 
+    if (typeof window !== 'undefined') localStorage.setItem('userXP', JSON.stringify(userXP)); 
+  }, [userXP]);
 
-    // Updated Add Function
-    const addReport = (data: Omit<Report, 'id' | 'time'>) => {
-        const newReport = {
-            ...data,
-            id: Date.now(),
-            time: 'Just now',
-        };
-        setReports([newReport, ...reports]);
-    };
+  // Theme Logic
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('isDarkMode', JSON.stringify(isDarkMode));
+      if (isDarkMode) document.documentElement.classList.add('dark');
+      else document.documentElement.classList.remove('dark');
+    }
+  }, [isDarkMode]);
 
-    const markWelcomeAsSeen = () => setHasSeenWelcome(true);
+  // Send to Database Function
+  const addReport = async (data: Omit<Report, 'id' | 'time' | 'timestamp'>) => {
+    try {
+      await addDoc(collection(db, "reports"), {
+        ...data,
+        timestamp: serverTimestamp() 
+      });
+      setUserXP(prev => prev + 10);
+    } catch (e) {
+      console.error("Error adding document: ", e);
+      alert("Could not send report. Check internet.");
+    }
+  };
 
-    return (
-        <ReportsContext.Provider value={{ reports, addReport, hasSeenWelcome, markWelcomeAsSeen }}>
-            {children}
-        </ReportsContext.Provider>
-    );
+  const markWelcomeAsSeen = () => setHasSeenWelcome(true);
+  const toggleTheme = () => setIsDarkMode(prev => !prev);
+
+  let userRank = 'Passenger';
+  if (userXP >= 50) userRank = 'Route Scout';
+  if (userXP >= 200) userRank = 'Matatu Commander';
+
+  return (
+    <ReportsContext.Provider value={{ 
+      reports, addReport, hasSeenWelcome, markWelcomeAsSeen,
+      userXP, userRank, isDarkMode, toggleTheme 
+    }}>
+      {children}
+    </ReportsContext.Provider>
+  );
 }
 
 export function useReports() {
-    const context = useContext(ReportsContext);
-    if (context === undefined) throw new Error('useReports must be used within a ReportsProvider');
-    return context;
+  const context = useContext(ReportsContext);
+  if (context === undefined) throw new Error('useReports must be used within a ReportsProvider');
+  return context;
+}
+
+function getTimeDifference(date: Date) {
+  const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
+  let interval = seconds / 31536000;
+  if (interval > 1) return Math.floor(interval) + " years ago";
+  interval = seconds / 2592000;
+  if (interval > 1) return Math.floor(interval) + " months ago";
+  interval = seconds / 86400;
+  if (interval > 1) return Math.floor(interval) + " days ago";
+  interval = seconds / 3600;
+  if (interval > 1) return Math.floor(interval) + " hours ago";
+  interval = seconds / 60;
+  if (interval > 1) return Math.floor(interval) + " mins ago";
+  return "Just now";
 }
