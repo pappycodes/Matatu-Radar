@@ -35,7 +35,6 @@ export default function RootLayout({
         <ReportsProvider>
           {children}
         </ReportsProvider>
-        
         <Analytics />
         <SpeedInsights />
       </body>
